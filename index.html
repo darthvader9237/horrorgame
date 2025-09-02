@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Escola Assombrada — jogo</title>
+<style>
+  :root{
+    --bg:#07040a;
+    --wall:#2b1f2f;
+    --floor:#15121a;
+    --player:#ffd59e;
+    --ghost:#c76b9b;
+    --key:#ffd700;
+    --door:#8db4ff;
+    --hud-bg:rgba(0,0,0,0.6);
+    --text:#e6eef8;
+  }
+  html,body{height:100%;margin:0;background:radial-gradient(circle at 10% 20%, #0b0712, #050306);font-family: "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;color:var(--text)}
+  .center{max-width:1100px;margin:18px auto;padding:12px}
+  h1{margin:6px 0 2px 0;font-size:22px;letter-spacing:1px}
+  p.lead{margin:0 0 12px 0;color:#bfcbe6;font-size:13px}
+  #gameWrap{display:flex;gap:12px}
+  canvas{background:linear-gradient(180deg,#0b0b12,#0a0910);border-radius:8px;box-shadow:0 10px 40px rgba(0,0,0,0.7);image-rendering:pixelated}
+  .sidebar{width:320px}
+  .panel{background:var(--hud-bg);padding:12px;border-radius:10px;border:1px solid rgba(255,255,255,0.03)}
+  .hud-row{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+  .badge{background:linear-gradient(90deg,#6b2b6f,#2b6f9b);padding:6px 10px;border-radius:999px;font-weight:700;color:#fff;font-size:13px}
+  .muted{color:#bfcbe6;font-size:13px}
+  .inventory{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+  .slot{width:56px;height:56px;border-radius:8px;background:rgba(255,255,255,0.02);display:flex;align-items:center;justify-content:center;border:1px dashed rgba(255,255,255,0.03)}
+  .big-btn{display:inline-block;padding:8px 12px;background:#111;border-radius:8px;border:1px solid rgba(255,255,255,0.04);cursor:pointer}
+  footer{margin-top:14px;color:#99a7c9;font-size:13px}
+  .muted-small{color:#9fb0da;font-size:12px}
+  /* small mobile */
+  @media(max-width:920px){#gameWrap{flex-direction:column}.sidebar{width:100%}}
+</style>
+</head>
+<body>
+  <div class="center">
+    <h1>学校の廃校 — Escola Assombrada</h1>
+    <p class="lead">Exploração top-down em uma escola abandonada. Encontre as 3 chaves, abra a saída e fuja. Cuidado com as aparições — os corredores não esquecem.</p>
+
+    <div id="gameWrap">
+      <canvas id="game" width="800" height="560"></canvas>
+
+      <div class="sidebar">
+        <div class="panel">
+          <div class="hud-row">
+            <div class="badge">Escola: Bloco B</div>
+            <div style="margin-left:auto" class="muted">Modo retrô • 90s vibe</div>
+          </div>
+
+          <div class="muted-small">Controles: WASD / setas • F=lanterna • E=interagir • M=mutar</div>
+
+          <hr style="border:none;height:1px;background:rgba(255,255,255,0.03);margin:10px 0">
+
+          <div class="muted">Inventário</div>
+          <div class="inventory" id="inv">
+            <div class="slot" id="slot1">—</div>
+            <div class="slot" id="slot2">—</div>
+            <div class="slot" id="slot3">—</div>
+          </div>
+
+          <div style="margin-top:10px" class="muted">Chaves encontradas: <strong id="keysFound">0</strong>/3</div>
+
+          <hr style="border:none;height:1px;background:rgba(255,255,255,0.03);margin:10px 0">
+
+          <div class="muted">Bateria da lanterna</div>
+          <div style="height:12px;background:rgba(255,255,255,0.03);border-radius:6px;margin-top:6px">
+            <div id="batteryBar" style="height:12px;width:100%;background:linear-gradient(90deg,#ffd36b,#ff8bb3);border-radius:6px"></div>
+          </div>
+
+          <div style="margin-top:10px" class="muted">Status</div>
+          <div id="status" class="muted-small">Bem-vindo. Explore a escola e encontre as chaves.</div>
+
+          <hr style="border:none;height:1px;background:rgba(255,255,255,0.03);margin:10px 0">
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <div class="big-btn" id="btnRestart">Reiniciar (R)</div>
+            <div class="big-btn" id="btnMute">Mudo (M)</div>
+          </div>
+
+          <div style="margin-top:10px" class="muted-small">Dica: use a lanterna para reduzir o campo de visão dos fantasmas — mas a bateria acaba.</div>
+        </div>
+
+        <div style="height:12px"></div>
+
+        <div class="panel">
+          <strong>Objetivo</strong>
+          <ol style="padding-left:18px;margin:6px 0">
+            <li>Encontre <strong>3 chaves</strong> (ícones dourados).</li>
+            <li>Abra a porta trancada no extremo norte do mapa.</li>
+            <li>Saia pela saída sem ser tocado por um fantasma.</li>
+          </ol>
+          <div style="margin-top:6px" class="muted-small">Toque em objetos brilhantes com E para interagir. Fique atento a sons e passos.</div>
+        </div>
+
+        <footer>
+          <div class="muted-small">Feito com carinho • Referências: Silent Hill / Corpse Party / sabores retrô</div>
+        </footer>
+      </div>
+    </div>
+  </div>
+
+<script>
+/* ---------- GAME: top-down escola assombrada (simples) ---------- */
+/* Configurações e mapa: tile-based (32x32) */
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const TILE = 32;
+const MAP_COLS = 25; // 25 * 32 = 800 (canvas width)
+const MAP_ROWS = 17; // 17 * 32 = 544 (fits 560 height with margin)
+const W = MAP_COLS * TILE;
+const H = MAP_ROWS * TILE;
+
+/* Ajuste canvas se necessário */
+canvas.width = W;
+canvas.height = H;
+
+/* Mapa: 0 = floor, 1 = wall, 2 = door (locked), 3 = exit (open when keys collected) */
+/* Aqui montamos um mapa simples: corredores + salas */
+let map = [];
+function generateMap() {
+  // initialize floor
+  map = new Array(MAP_ROWS).fill(0).map(()=>new Array(MAP_COLS).fill(0));
+  // outer walls
+  for(let r=0;r<MAP_ROWS;r++){
+    for(let c=0;c<MAP_COLS;c++){
+      if(r===0||c===0||r===MAP_ROWS-1||c===MAP_COLS-1) map[r][c]=1;
+    }
+  }
+  // create internal walls to form classrooms and corridors
+  for(let r=2;r<MAP_ROWS-2;r+=4){
+    for(let c=2;c<MAP_COLS-2;c++){
+      map[r][c]=1;
+    }
+  }
+  // vertical separators
+  for(let c=6;c<MAP_COLS-6;c+=6){
+    for(let r=2;r<MAP_ROWS-2;r++){
+      map[r][c]=1;
+    }
+  }
+  // doors in walls (open corridors)
+  function mkDoor(r,c){ if(map[r][c]===1) map[r][c]=0; }
+  mkDoor(2,4); mkDoor(2,10); mkDoor(2,16);
+  mkDoor(6,6); mkDoor(6,12); mkDoor(6,18);
+  mkDoor(10,4); mkDoor(10,10); mkDoor(10,16);
+  // add locked exit at top center (door tile)
+  map[0][Math.floor(MAP_COLS/2)] = 2; // locked door on outer wall
+  // small random obstacles
+  for(let i=0;i<30;i++){
+    const r = 2 + Math.floor(Math.random()*(MAP_ROWS-4));
+    const c = 2 + Math.floor(Math.random()*(MAP_COLS-4));
+    if(map[r][c]===0 && Math.random()<0.08) map[r][c]=1;
+  }
+}
+generateMap();
+
+/* Player */
+let player = {
+  x: 2.5 * TILE, // pixel coords (center-ish)
+  y: (MAP_ROWS-3.5) * TILE,
+  speed: 110, // px/s
+  size: TILE*0.6,
+  dir: 0
+};
+
+/* Keys and exit */
+let keys = []; // {r,c,found}
+let NUM_KEYS = 3;
+function placeKeys() {
+  keys = [];
+  const candidates = [];
+  for(let r=1;r<MAP_ROWS-1;r++){
+    for(let c=1;c<MAP_COLS-1;c++){
+      if(map[r][c]===0) candidates.push({r,c});
+    }
+  }
+  // pick far spots
+  for(let i=0;i<NUM_KEYS;i++){
+    const idx = Math.floor(Math.random()*candidates.length);
+    const p = candidates[idx];
+    keys.push({r:p.r,c:p.c,found:false});
+    candidates.splice(idx,1);
+  }
+}
+placeKeys();
+
+let keysFound = 0;
+
+/* Ghosts */
+let ghosts = [];
+function spawnGhosts(n=3){
+  ghosts = [];
+  for(let i=0;i<n;i++){
+    // spawn near center random
+    const r = 2 + Math.floor(Math.random()*(MAP_ROWS-4));
+    const c = 2 + Math.floor(Math.random()*(MAP_COLS-4));
+    if(map[r][c]===0){
+      ghosts.push({
+        x:(c+0.5)*TILE,
+        y:(r+0.5)*TILE,
+        size: TILE*0.6,
+        state: 'patrol',
+        dir: Math.random()*Math.PI*2,
+        speed: 45 + Math.random()*30,
+        notice: false,
+        cooldown: 0
+      });
+    }
+  }
+}
+spawnGhosts(3);
+
+/* Lighting: flashlight */
+let flashlightOn = true;
+let battery = 100; // percent
+const batteryDrainRate = 6/60; // per second (6% per minute)
+let muted = false;
+
+/* Input */
+const keysDown = {};
+window.addEventListener('keydown', e=>{
+  keysDown[e.key.toLowerCase()] = true;
+  // prevent scrolling
+  if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key)) e.preventDefault();
+});
+window.addEventListener('keyup', e=>{
+  keysDown[e.key.toLowerCase()] = false;
+});
+
+/* Game state */
+let lastTime = 0;
+let gameOver = false;
+let gameWon = false;
+let messageTimeout = null;
+
+/* Audio: simple tones using WebAudio */
+const AudioCtx = window.AudioContext || window.webkitAudioContext;
+let audioCtx = null;
+function tone(freq,dur=0.12,vol=0.06){
+  if(muted) return;
+  if(!audioCtx) audioCtx = new AudioCtx();
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.type = 'sine';
+  o.frequency.value = freq;
+  g.gain.value = vol;
+  o.connect(g); g.connect(audioCtx.destination);
+  o.start();
+  setTimeout(()=>{ o.stop(); }, dur*1000);
+}
+
+/* Utility */
+function tileAtPixel(x,y){ const c = Math.floor(x/TILE), r = Math.floor(y/TILE); return {r,c}; }
+function isWallAtRC(r,c){ if(r<0||c<0||r>=MAP_ROWS||c>=MAP_COLS) return true; return map[r][c]===1; }
+function isDoorAtRC(r,c){ if(r<0||c<0||r>=MAP_ROWS||c>=MAP_COLS) return map[r][c]===2; return false; }
+
+/* Interact (E) */
+function interact(){
+  // pick key if near
+  for(const k of keys){
+    if(k.found) continue;
+    const kx = (k.c+0.5)*TILE, ky = (k.r+0.5)*TILE;
+    const dx = kx - player.x, dy = ky - player.y;
+    const d = Math.hypot(dx,dy);
+    if(d < TILE*0.9){
+      k.found = true;
+      keysFound++;
+      document.getElementById('keysFound').textContent = keysFound;
+      document.getElementById('status').textContent = 'Chave encontrada!';
+      tone(880,0.08,0.08);
+      updateInventory();
+      if(keysFound >= NUM_KEYS){
+        unlockExit();
+      }
+      return;
+    }
+  }
+  // open door if near
+  const t = tileAtPixel(player.x,player.y);
+  // check adjacent tiles for locked door
+  const neighbors = [[0,-1],[0,1],[-1,0],[1,0]];
+  for(const n of neighbors){
+    const rr = t.r + n[1], cc = t.c + n[0];
+    if(isDoorAtRC(rr,cc)){
+      if(keysFound >= NUM_KEYS){
+        // open door -> convert to floor and mark as exit
+        map[rr][cc] = 3; // exit open
+        document.getElementById('status').textContent = 'Saída destrancada! Dirija-se ao norte e escape!';
+        tone(660,0.14,0.08);
+      } else {
+        document.getElementById('status').textContent = 'A porta está trancada. Precisa de 3 chaves.';
+        tone(220,0.1,0.04);
+      }
+      return;
+    }
+  }
+}
+
+/* Update inventory display */
+function updateInventory(){
+  const inv = document.getElementById('inv');
+  const slots = [document.getElementById('slot1'),document.getElementById('slot2'),document.getElementById('slot3')];
+  for(let i=0;i<NUM_KEYS;i++){
+    if(keys[i] && keys[i].found){
+      slots[i].innerHTML = '🔑';
+    } else {
+      slots[i].innerHTML = '—';
+    }
+  }
+}
+
+/* Unlock exit visuals */
+function unlockExit(){
+  // locate door and change to exit (map value 3 already handled on interact)
+  for(let r=0;r<MAP_ROWS;r++){
+    for(let c=0;c<MAP_COLS;c++){
+      if(map[r][c]===2){
+        map[r][c] = 3;
+      }
+    }
+  }
+}
+
+/* Collision with walls */
+function movePlayer(dt){
+  let vx=0, vy=0;
+  if(keysDown['w']||keysDown['arrowup']) vy -= 1;
+  if(keysDown['s']||keysDown['arrowdown']) vy += 1;
+  if(keysDown['a']||keysDown['arrowleft']) vx -= 1;
+  if(keysDown['d']||keysDown['arrowright']) vx += 1;
+  if(vx===0 && vy===0) return;
+  const len = Math.hypot(vx,vy);
+  vx /= len; vy /= len;
+  const nx = player.x + vx * player.speed * dt;
+  const ny = player.y + vy * player.speed * dt;
+  // check collisions with walls (approximate by checking center tile and nearby tiles)
+  const corners = [
+    {x: nx - player.size/2, y: ny - player.size/2},
+    {x: nx + player.size/2, y: ny - player.size/2},
+    {x: nx - player.size/2, y: ny + player.size/2},
+    {x: nx + player.size/2, y: ny + player.size/2},
+  ];
+  for(const c of corners){
+    const t = tileAtPixel(c.x,c.y);
+    if(isWallAtRC(t.r,t.c)) return; // don't move if any corner inside wall
+  }
+  // also block if door locked
+  for(const c of corners){
+    const tc = tileAtPixel(c.x,c.y);
+    if(map[tc.r][tc.c]===2){ // locked door
+      // can't pass
+      return;
+    }
+  }
+  player.x = nx; player.y = ny;
+}
+
+/* Ghost AI: simple roaming, notices player if close or if player is noisy */
+function updateGhosts(dt){
+  for(const g of ghosts){
+    // reduce cooldown
+    if(g.cooldown>0) g.cooldown -= dt;
+    // check distance to player
+    const dx = player.x - g.x, dy = player.y - g.y;
+    const dist = Math.hypot(dx,dy);
+    let notice = false;
+    // if flashlight on and player facing ghost direction within cone, smaller detection
+    const visibleDist = flashlightOn ? 140 : 240;
+    if(dist < visibleDist) {
+      // higher notice if player is within direct line (no walls) - simple check using tile centers
+      const tA = tileAtPixel(g.x,g.y), tB = tileAtPixel(player.x,player.y);
+      if(tA.r===tB.r || tA.c===tB.c){
+        notice = true;
+      } else if(dist < 80 && !flashlightOn) notice = true; // close enough
+    }
+    // random roam if not notice
+    if(!notice && !g.notice){
+      // patrol movement: wander
+      g.x += Math.cos(g.dir) * g.speed * dt;
+      g.y += Math.sin(g.dir) * g.speed * dt;
+      if(Math.random()<0.008) g.dir += (Math.random()-0.5)*Math.PI/2;
+      // bounce on walls
+      const t = tileAtPixel(g.x,g.y);
+      if(isWallAtRC(t.r,t.c)){
+        g.dir += Math.PI;
+      }
+      // slowly drift speed changes
+      if(Math.random()<0.01) g.speed = 45 + Math.random()*40;
+    } else {
+      // pursuit mode
+      g.notice = true;
+      // move toward player
+      const ang = Math.atan2(dy,dx);
+      g.x += Math.cos(ang) * (g.speed+30) * dt;
+      g.y += Math.sin(ang) * (g.speed+30) * dt;
+      // if reaches player -> kill
+      if(dist < (player.size/2 + g.size/2) * 0.9){
+        // game over
+        if(!gameOver && !gameWon){
+          gameOver = true;
+          document.getElementById('status').textContent = 'Você foi tocado por uma presença... Morreu.';
+          tone(110,0.8,0.12);
+        }
+      }
+    }
+    // keep ghosts inside floor areas: if in wall, try to move out
+    const tg = tileAtPixel(g.x,g.y);
+    if(isWallAtRC(tg.r,tg.c)){
+      g.x += (Math.random()-0.5)*TILE;
+      g.y += (Math.random()-0.5)*TILE;
+    }
+  }
+}
+
+/* Battery drain */
+function updateBattery(dt){
+  if(flashlightOn && battery>0){
+    battery -= batteryDrainRate * dt; // dt in seconds already scaled
+    if(battery < 0) battery = 0;
+    updateBatteryBar();
+    if(battery === 0){
+      flashlightOn = false;
+      document.getElementById('status').textContent = 'Bateria esgotada.';
+      tone(180,0.14,0.06);
+    }
+  }
+}
+
+/* Drawing */
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  // floor tiles
+  for(let r=0;r<MAP_ROWS;r++){
+    for(let c=0;c<MAP_COLS;c++){
+      const x = c*TILE, y = r*TILE;
+      if(map[r][c]===1){
+        // wall
+        ctx.fillStyle = '#2b1f2f';
+        ctx.fillRect(x,y,TILE,TILE);
+        // inner shading
+        ctx.fillStyle = 'rgba(0,0,0,0.25)';
+        ctx.fillRect(x+2,y+2,TILE-4,TILE-4);
+      } else {
+        // floor
+        ctx.fillStyle = '#0f0d12';
+        ctx.fillRect(x,y,TILE,TILE);
+        // subtle texture
+        ctx.fillStyle = 'rgba(255,255,255,0.01)';
+        ctx.fillRect(x+TILE/4,y+TILE/4,1,1);
+      }
+      // door (locked)
+      if(map[r][c]===2){
+        ctx.fillStyle = '#5b6b8b';
+        ctx.fillRect(x+6,y+6,TILE-12,TILE-12);
+        ctx.fillStyle = '#ffc36b';
+        ctx.fillRect(x+TILE/2-2,y+6,4,12); // small handle
+      }
+      // exit (open)
+      if(map[r][c]===3){
+        ctx.fillStyle = '#88b4ff';
+        ctx.fillRect(x+6,y+6,TILE-12,TILE-12);
+        ctx.fillStyle = '#e6f0ff';
+        ctx.fillRect(x+TILE/2-4,y+8,8,16);
+      }
+    }
+  }
+
+  // keys (draw only if not found)
+  for(const k of keys){
+    if(k.found) continue;
+    const x = k.c*TILE + TILE*0.5;
+    const y = k.r*TILE + TILE*0.5;
+    // glow
+    ctx.beginPath();
+    const g = ctx.createRadialGradient(x,y,2,x,y,28);
+    g.addColorStop(0,'rgba(255,215,0,0.9)');
+    g.addColorStop(1,'rgba(255,215,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x-28,y-28,56,56);
+    // key simple icon
+    ctx.fillStyle = '#ffd700';
+    ctx.fillRect(x-6,y-2,12,4);
+    ctx.fillRect(x+4,y-2,4,8);
+    ctx.beginPath();
+    ctx.arc(x-8,y,6,0,Math.PI*2);
+    ctx.fill();
+  }
+
+  // player (circle with small head)
+  ctx.save();
+  // darkness vignette
+  ctx.translate(player.x,player.y);
+  // draw light if flashlight on
+  if(flashlightOn){
+    const grad = ctx.createRadialGradient(0,0,8,0,0,160);
+    grad.addColorStop(0,'rgba(255,250,240,0.95)');
+    grad.addColorStop(0.12,'rgba(255,250,240,0.55)');
+    grad.addColorStop(0.4,'rgba(10,10,12,0.2)');
+    grad.addColorStop(1,'rgba(0,0,0,0.0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0,0,160,0,Math.PI*2);
+    ctx.fill();
+  } else {
+    // small torchless glow
+    const grad = ctx.createRadialGradient(0,0,2,0,0,80);
+    grad.addColorStop(0,'rgba(255,255,255,0.05)');
+    grad.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath(); ctx.arc(0,0,80,0,Math.PI*2); ctx.fill();
+  }
+
+  // darken everything outside light if flashlight on
+  ctx.restore();
+
+  // We will overlay a darkness mask to simulate limited vision
+  ctx.save();
+  // draw full darkness
+  ctx.fillStyle = 'rgba(2,2,6,0.84)';
+  ctx.fillRect(0,0,W,H);
+  // cut a hole around player (flashlight cone)
+  ctx.globalCompositeOperation = 'destination-out';
+  if(flashlightOn){
+    const cone = ctx.createRadialGradient(player.x,player.y,20, player.x,player.y,160);
+    cone.addColorStop(0,'rgba(0,0,0,1)');
+    cone.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.fillStyle = cone;
+    ctx.beginPath(); ctx.arc(player.x,player.y,160,0,Math.PI*2); ctx.fill();
+  } else {
+    // small ambient reveal
+    const cone = ctx.createRadialGradient(player.x,player.y,8, player.x,player.y,80);
+    cone.addColorStop(0,'rgba(0,0,0,1)');
+    cone.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.fillStyle = cone;
+    ctx.beginPath(); ctx.arc(player.x,player.y,80,0,Math.PI*2); ctx.fill();
+  }
+  ctx.restore();
+
+  // re-draw keys through darkness (they were beneath)
+  for(const k of keys){
+    if(k.found) continue;
+    const x = k.c*TILE + TILE*0.5;
+    const y = k.r*TILE + TILE*0.5;
+    // only render visible within light radius for atmosphere
+    const dist = Math.hypot(player.x-x,player.y-y);
+    if(dist < (flashlightOn?170:90)){
+      // key icon on top
+      ctx.fillStyle = '#ffd700';
+      ctx.fillRect(x-6,y-2,12,4);
+      ctx.fillRect(x+4,y-2,4,8);
+      ctx.beginPath(); ctx.arc(x-8,y,6,0,Math.PI*2); ctx.fill();
+    }
+  }
+
+  // draw ghosts (subtle)
+  for(const g of ghosts){
+    const dist = Math.hypot(player.x-g.x, player.y-g.y);
+    // ghost visible only if near or inside light
+    if(dist < (flashlightOn?260:140)){
+      // alpha based on distance
+      let alpha = 1 - dist/350;
+      if(alpha<0.12) alpha = 0.12;
+      ctx.fillStyle = `rgba(199,107,155,${alpha})`;
+      ctx.beginPath();
+      ctx.ellipse(g.x,g.y,g.size*0.6,g.size*0.9,0,0,Math.PI*2);
+      ctx.fill();
+      // eyes
+      ctx.fillStyle = `rgba(255,255,255,${Math.max(0.05,alpha)})`;
+      ctx.fillRect(g.x-6,g.y-4,3,3);
+      ctx.fillRect(g.x+3,g.y-4,3,3);
+    } else {
+      // draw faint silhouette if very close (outside light)
+      if(dist < 480){
+        ctx.fillStyle = 'rgba(199,107,155,0.05)';
+        ctx.beginPath(); ctx.ellipse(g.x,g.y,g.size*0.4,g.size*0.6,0,0,Math.PI*2); ctx.fill();
+      }
+    }
+  }
+
+  // player (on top)
+  ctx.fillStyle = '#ffd59e';
+  ctx.beginPath();
+  ctx.arc(player.x,player.y,player.size/2,0,Math.PI*2);
+  ctx.fill();
+  // simple head highlight
+  ctx.fillStyle = 'rgba(255,255,255,0.6)';
+  ctx.fillRect(player.x-4,player.y-10,8,4);
+
+  // HUD crosshair (tiny)
+  ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+  ctx.strokeRect(player.x-6,player.y-6,12,12);
+}
+
+/* Main loop */
+function gameLoop(ts){
+  if(!lastTime) lastTime = ts;
+  const dt = Math.min(0.05,(ts - lastTime)/1000); // cap dt
+  lastTime = ts;
+
+  if(!gameOver && !gameWon){
+    // inputs: flashlight toggle
+    if(keysDown['f'] && !this._fHeld){
+      this._fHeld = true;
+      flashlightOn = !flashlightOn;
+      document.getElementById('status').textContent = flashlightOn ? 'Lanterna ligada' : 'Lanterna desligada';
+      tone(flashlightOn?880:330,0.06,0.06);
+    }
+    if(!keysDown['f']) this._fHeld = false;
+
+    // interact
+    if(keysDown['e'] && !this._eHeld){
+      this._eHeld = true;
+      interact();
+    }
+    if(!keysDown['e']) this._eHeld = false;
+
+    // mute
+    if(keysDown['m'] && !this._mHeld){
+      this._mHeld = true; muted = !muted; document.getElementById('btnMute').textContent = muted ? 'Som: off' : 'Som: on';
+      if(!muted) tone(660,0.06,0.06);
+    }
+    if(!keysDown['m']) this._mHeld = false;
+
+    // restart
+    if(keysDown['r'] && !this._rHeld){
+      this._rHeld = true; restartGame();
+    }
+    if(!keysDown['r']) this._rHeld = false;
+
+    // movement
+    movePlayer(dt);
+
+    // ghost updates
+    updateGhosts(dt);
+
+    // battery
+    updateBattery(dt);
+
+    // check exit reached
+    const tx = tileAtPixel(player.x,player.y);
+    if(map[tx.r][tx.c]===3){
+      // exit tile: win
+      gameWon = true;
+      document.getElementById('status').textContent = 'Você escapou! Parabéns.';
+      tone(1200,0.18,0.12);
+    }
+  } else {
+    // allow restart keys
+    if(keysDown['r'] && !this._rHeld){
+      this._rHeld = true; restartGame();
+    }
+    if(!keysDown['r']) this._rHeld = false;
+  }
+
+  draw();
+  requestAnimationFrame(gameLoop);
+}
+
+/* Battery UI */
+function updateBatteryBar(){
+  const bar = document.getElementById('batteryBar');
+  bar.style.width = (battery)+'%';
+  if(battery > 60) bar.style.background = 'linear-gradient(90deg,#ffd36b,#ff8bb3)';
+  else if(battery > 30) bar.style.background = 'linear-gradient(90deg,#ff8b3b,#ff6b6b)';
+  else bar.style.background = 'linear-gradient(90deg,#ff6b6b,#b12b2b)';
+}
+
+/* Restart game */
+function restartGame() {
+  // reset state
+  generateMap();
+  placeKeys();
+  spawnGhosts(3 + Math.floor(Math.random()*2));
+  keysFound = 0;
+  document.getElementById('keysFound').textContent = 0;
+  updateInventory();
+  battery = 100; flashlightOn = true;
+  updateBatteryBar();
+  player.x = 2.5*TILE; player.y = (MAP_ROWS-3.5)*TILE;
+  gameOver = false; gameWon = false;
+  document.getElementById('status').textContent = 'Reiniciado. Boa sorte.';
+  tone(440,0.08,0.06);
+}
+
+/* Button events */
+document.getElementById('btnRestart').addEventListener('click', restartGame);
+document.getElementById('btnMute').addEventListener('click', ()=>{
+  muted = !muted; document.getElementById('btnMute').textContent = muted ? 'Mudo (M)' : 'Som (M)'; if(!muted) tone(880,0.08,0.06);
+});
+
+/* click to interact (mobile-friendly) */
+canvas.addEventListener('click', () => { interact(); });
+
+/* initial draw */
+updateInventory();
+updateBatteryBar();
+document.getElementById('status').textContent = 'Explore a escola — encontre 3 chaves e abra a saída no norte.';
+requestAnimationFrame(gameLoop);
+</script>
+</body>
+</html>
